@@ -28,35 +28,33 @@ def build_prompt(sample) -> str:
     label_text = ", ".join(LABELS)
     return (
         "You are a professional psychotherapy emotion analyst.\n"
-        "Analyze the current Seeker utterance step by step using the dialogue history and context.\n"
-        "You must choose exactly one final emotion label from this list:\n"
+        "Classify the current Seeker utterance into exactly one emotion label.\n"
+        "Think step by step internally, then output only the final label.\n"
+        "You must choose exactly one emotion label from this list:\n"
         f"{label_text}\n\n"
-        "Keep the reasoning short. Use exactly this format:\n"
-        "STEP_1: <main emotional cues>\n"
-        "STEP_2: <why the chosen label is the best fit>\n"
-        "FINAL_LABEL: <one label from the list>\n"
-        "REASON: <brief explanation>\n\n"
-        f"Psychotherapy: {sample.psychotherapy or 'Unknown'}\n"
-        f"Topic: {sample.topic or 'Unknown'}\n"
-        f"Background: {sample.background or 'Unknown'}\n\n"
-        "Dialogue history up to the current Seeker utterance:\n"
-        f"{sample.history_text}\n\n"
+        "Output constraints:\n"
+        "1) If multiple emotions appear, choose the dominant one in the current utterance.\n"
+        "2) Use Unknown only when there is no clear emotional evidence.\n"
+        "3) Output only one label token from the list with no extra words.\n\n"
         f"Current Seeker utterance: {sample.content}\n"
     )
 
 
 def extract_final_label(raw_output: str) -> str:
-    matches = re.findall(r"FINAL_LABEL\s*:\s*(.+)", raw_output, flags=re.IGNORECASE)
-    if matches:
-        return normalize_label(matches[-1])
+    # Handle responses that may include visible think blocks.
+    think_closed = re.split(r"</think>", raw_output, flags=re.IGNORECASE)
+    candidate_region = think_closed[-1] if len(think_closed) > 1 else raw_output
+    lines = [line.strip() for line in candidate_region.splitlines() if line.strip()]
+    if lines:
+        candidate = normalize_label(lines[-1])
+        if candidate != "Unknown":
+            return candidate
+
+    fallback = normalize_label(candidate_region)
+    if fallback != "Unknown":
+        return fallback
+
     return normalize_label(raw_output)
-
-
-def extract_reason(raw_output: str) -> str:
-    matches = re.findall(r"REASON\s*:\s*(.+)", raw_output, flags=re.IGNORECASE)
-    if matches:
-        return matches[-1].strip()
-    return ""
 
 
 def parse_args() -> argparse.Namespace:
@@ -93,13 +91,12 @@ def main() -> None:
                 tokenizer=tokenizer,
                 model=model,
                 prompts=prompts,
-                enable_thinking=False,
-                max_new_tokens=96,
+                enable_thinking=True,
+                max_new_tokens=64,
             )
 
             for sample, prompt, raw_output in zip(batch_samples, prompts, raw_outputs):
                 predicted_label = extract_final_label(raw_output)
-                reason = extract_reason(raw_output)
                 predictions.append(predicted_label)
 
                 log_file.write(
@@ -112,7 +109,6 @@ def main() -> None:
                             "gold_labels": sample.gold_labels,
                             "primary_gold": sample.primary_gold,
                             "predicted_label": predicted_label,
-                            "reason": reason,
                             "prompt": prompt,
                             "raw_output": raw_output,
                         },

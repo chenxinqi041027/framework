@@ -31,12 +31,7 @@ def build_prompt(sample) -> str:
         "Choose only one label from this list:\n"
         f"{label_text}\n\n"
         "Output only the label name and nothing else.\n\n"
-        # f"Psychotherapy: {sample.psychotherapy or 'Unknown'}\n"
-        # f"Topic: {sample.topic or 'Unknown'}\n"
-        # f"Background: {sample.background or 'Unknown'}\n\n"
-        # "Dialogue history up to the current Seeker utterance:\n"
-        # f"{sample.history_text}\n\n"
-        # f"Current Seeker utterance: {sample.content}\n\n"
+        f"Current Seeker utterance: {sample.content}\n\n"
         "Emotion label:"
     )
 

@@ -1,0 +1,7 @@
+output/
+data/
+log/
+finetuned_model/
+*.bin
+*.pt
+*.ckpt
