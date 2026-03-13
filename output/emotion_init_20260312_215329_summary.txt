@@ -1,0 +1,22 @@
+sample_count: 2
+multi_label_sample_count: 0
+primary_label_accuracy: 0.5000
+match_any_gold_accuracy: 0.5000
+macro_precision: 0.0500
+macro_recall: 0.1000
+macro_f1: 0.0667
+weighted_precision: 0.2500
+weighted_recall: 0.5000
+weighted_f1: 0.3333
+
+per_label:
+Anger: precision=0.0000, recall=0.0000, f1=0.0000, support=0
+Anxiety: precision=0.5000, recall=1.0000, f1=0.6667, support=1
+Depression: precision=0.0000, recall=0.0000, f1=0.0000, support=0
+Fear: precision=0.0000, recall=0.0000, f1=0.0000, support=0
+Guilty: precision=0.0000, recall=0.0000, f1=0.0000, support=0
+Happiness: precision=0.0000, recall=0.0000, f1=0.0000, support=0
+Neutral: precision=0.0000, recall=0.0000, f1=0.0000, support=0
+Unknown: precision=0.0000, recall=0.0000, f1=0.0000, support=0
+Sadness: precision=0.0000, recall=0.0000, f1=0.0000, support=1
+Shame: precision=0.0000, recall=0.0000, f1=0.0000, support=0

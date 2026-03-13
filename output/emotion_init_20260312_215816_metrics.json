@@ -1,0 +1,105 @@
+{
+  "mode": "no_cot",
+  "model_path": "/data2/xqchen/models/Qwen3-8B",
+  "data_path": "/data2/xqchen/framework/data/en_data_version7.json",
+  "labels": [
+    "Anger",
+    "Anxiety",
+    "Depression",
+    "Fear",
+    "Guilty",
+    "Happiness",
+    "Neutral",
+    "Unknown",
+    "Sadness",
+    "Shame"
+  ],
+  "metrics": {
+    "sample_count": 2889,
+    "multi_label_sample_count": 226,
+    "primary_label_accuracy": 0.40290758047767394,
+    "match_any_gold_accuracy": 0.42956040152301833,
+    "macro_precision": 0.4400650308275238,
+    "macro_recall": 0.32817355080803023,
+    "macro_f1": 0.3148973006896705,
+    "weighted_precision": 0.4934837897810013,
+    "weighted_recall": 0.40290758047767394,
+    "weighted_f1": 0.4054037489299456,
+    "classification_report": {
+      "Anger": {
+        "precision": 0.8645833333333334,
+        "recall": 0.3062730627306273,
+        "f1-score": 0.45231607629427795,
+        "support": 271.0
+      },
+      "Anxiety": {
+        "precision": 0.5693430656934306,
+        "recall": 0.18181818181818182,
+        "f1-score": 0.2756183745583039,
+        "support": 429.0
+      },
+      "Depression": {
+        "precision": 0.3333333333333333,
+        "recall": 0.17857142857142858,
+        "f1-score": 0.23255813953488372,
+        "support": 112.0
+      },
+      "Fear": {
+        "precision": 0.37209302325581395,
+        "recall": 0.2191780821917808,
+        "f1-score": 0.27586206896551724,
+        "support": 73.0
+      },
+      "Guilty": {
+        "precision": 0.7,
+        "recall": 0.1111111111111111,
+        "f1-score": 0.1917808219178082,
+        "support": 63.0
+      },
+      "Happiness": {
+        "precision": 0.5348837209302325,
+        "recall": 0.3770491803278688,
+        "f1-score": 0.4423076923076923,
+        "support": 488.0
+      },
+      "Neutral": {
+        "precision": 0.5160202360876898,
+        "recall": 0.6368366285119667,
+        "f1-score": 0.5700978108989287,
+        "support": 961.0
+      },
+      "Unknown": {
+        "precision": 0.12153846153846154,
+        "recall": 0.24458204334365324,
+        "f1-score": 0.16238437821171633,
+        "support": 323.0
+      },
+      "Sadness": {
+        "precision": 0.2669039145907473,
+        "recall": 0.5,
+        "f1-score": 0.3480278422273782,
+        "support": 150.0
+      },
+      "Shame": {
+        "precision": 0.12195121951219512,
+        "recall": 0.5263157894736842,
+        "f1-score": 0.19801980198019803,
+        "support": 19.0
+      },
+      "accuracy": 0.40290758047767394,
+      "macro avg": {
+        "precision": 0.4400650308275238,
+        "recall": 0.32817355080803023,
+        "f1-score": 0.3148973006896705,
+        "support": 2889.0
+      },
+      "weighted avg": {
+        "precision": 0.4934837897810013,
+        "recall": 0.40290758047767394,
+        "f1-score": 0.4054037489299456,
+        "support": 2889.0
+      }
+    }
+  },
+  "log_path": "/data2/xqchen/framework/log/emotion_init_20260312_215816.jsonl"
+}
