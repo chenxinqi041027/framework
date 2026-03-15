@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 
+from datasets import Dataset
 from peft import PeftModel
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -77,7 +78,51 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-new-tokens", type=int, default=12)
     parser.add_argument("--history-turns", type=int, default=6)
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument(
+        "--use-finetune-test-split",
+        action="store_true",
+        default=True,
+        help="Reproduce finetune.py split from run_config.json and evaluate only the test split",
+    )
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--val-ratio", type=float, default=0.2)
+    parser.add_argument("--test-ratio", type=float, default=0.1)
     return parser.parse_args()
+
+
+def _read_finetune_config(lora_path: Path) -> dict:
+    cfg_path = lora_path / "run_config.json"
+    if not cfg_path.exists():
+        return {}
+    try:
+        return json.loads(cfg_path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _select_test_split_samples(samples, seed: int, val_ratio: float, test_ratio: float):
+    holdout_ratio = val_ratio + test_ratio
+    if not (0.0 < val_ratio < 1.0) or not (0.0 < test_ratio < 1.0) or holdout_ratio >= 1.0:
+        raise ValueError(
+            f"Invalid split setting: val_ratio={val_ratio}, test_ratio={test_ratio}. Need 0<val,test<1 and val+test<1"
+        )
+
+    index_ds = Dataset.from_list([{"idx": i} for i in range(len(samples))])
+    split_train_holdout = index_ds.train_test_split(
+        test_size=holdout_ratio,
+        seed=seed,
+        shuffle=True,
+    )
+    holdout_ds = split_train_holdout["test"]
+
+    val_fraction_in_holdout = val_ratio / holdout_ratio
+    split_val_test = holdout_ds.train_test_split(
+        test_size=(1.0 - val_fraction_in_holdout),
+        seed=seed,
+        shuffle=True,
+    )
+    test_indices = split_val_test["test"]["idx"]
+    return [samples[i] for i in test_indices]
 
 
 def main() -> None:
@@ -88,7 +133,39 @@ def main() -> None:
     lora_tag = args.lora_path.name.replace(" ", "_")
     run_tag = f"emotion_lora_eval_{lora_tag}_{timestamp()}"
 
-    samples = load_seeker_samples(args.data_path)
+    finetune_cfg = _read_finetune_config(args.lora_path)
+    finetune_args = finetune_cfg.get("args", {}) if isinstance(finetune_cfg, dict) else {}
+
+    data_path = args.data_path
+    history_turns = args.history_turns
+    seed = args.seed
+    val_ratio = args.val_ratio
+    test_ratio = args.test_ratio
+    pre_split_limit = None
+
+    if args.use_finetune_test_split and finetune_args:
+        if finetune_args.get("data_path"):
+            data_path = Path(str(finetune_args["data_path"]))
+        if finetune_args.get("history_turns") is not None:
+            history_turns = int(finetune_args["history_turns"])
+        if finetune_args.get("seed") is not None:
+            seed = int(finetune_args["seed"])
+        if finetune_args.get("val_ratio") is not None:
+            val_ratio = float(finetune_args["val_ratio"])
+        if finetune_args.get("test_ratio") is not None:
+            test_ratio = float(finetune_args["test_ratio"])
+        if finetune_args.get("limit") is not None:
+            pre_split_limit = int(finetune_args["limit"])
+
+    all_samples = load_seeker_samples(data_path)
+    if pre_split_limit is not None:
+        all_samples = all_samples[:pre_split_limit]
+
+    if args.use_finetune_test_split:
+        samples = _select_test_split_samples(all_samples, seed=seed, val_ratio=val_ratio, test_ratio=test_ratio)
+    else:
+        samples = all_samples
+
     if args.limit is not None:
         samples = samples[: args.limit]
 
@@ -100,7 +177,7 @@ def main() -> None:
     with log_path.open("w", encoding="utf-8") as log_file:
         for start in tqdm(range(0, len(samples), args.batch_size), desc="Evaluating emotions (LoRA)"):
             batch_samples = samples[start : start + args.batch_size]
-            prompts = [build_prompt(sample, history_turns=args.history_turns) for sample in batch_samples]
+            prompts = [build_prompt(sample, history_turns=history_turns) for sample in batch_samples]
 
             raw_outputs = generate_batch_responses(
                 tokenizer=tokenizer,
@@ -135,9 +212,15 @@ def main() -> None:
     metrics = summarize_metrics(samples, predictions)
     payload = {
         "mode": "lora_eval",
+        "split_mode": "finetune_test_split" if args.use_finetune_test_split else "all_samples",
         "base_model_path": str(args.base_model_path),
         "lora_path": str(args.lora_path),
-        "data_path": str(args.data_path),
+        "data_path": str(data_path),
+        "split_seed": seed,
+        "split_val_ratio": val_ratio,
+        "split_test_ratio": test_ratio,
+        "history_turns": history_turns,
+        "sample_count": len(samples),
         "labels": LABELS,
         "metrics": metrics,
         "log_path": str(log_path),

@@ -9,7 +9,7 @@ import torch
 import torch.nn as nn
 from datasets import Dataset
 from peft import LoraConfig, get_peft_model
-from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainerCallback, TrainingArguments
+from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments
 
 
 LABELS: List[str] = [
@@ -35,7 +35,7 @@ DEFAULT_VAL_RATIO = 0.2
 DEFAULT_TEST_RATIO = 0.1
 DEFAULT_SEED = 42
 # 训练几轮，学习率
-DEFAULT_NUM_TRAIN_EPOCHS = 5.0
+DEFAULT_NUM_TRAIN_EPOCHS = 2.0
 DEFAULT_LEARNING_RATE = 5e-5
 DEFAULT_PER_DEVICE_TRAIN_BATCH_SIZE = 1
 DEFAULT_PER_DEVICE_EVAL_BATCH_SIZE = 1
@@ -48,6 +48,8 @@ DEFAULT_GRADIENT_CHECKPOINTING = True
 DEFAULT_BF16 = True
 DEFAULT_FP16 = False
 DEFAULT_LIMIT = None
+DEFAULT_TEST_GEN_BATCH_SIZE = 8
+DEFAULT_TEST_GEN_MAX_NEW_TOKENS = 12
 
 
 @dataclass
@@ -233,43 +235,99 @@ class SafeCausalLMTrainer(Trainer):
         return (loss, outputs) if return_outputs else loss
 
 
-class EpochTestEvalCallback(TrainerCallback):
-    """Run a test-set evaluation after each validation evaluation at epoch end."""
+def normalize_label(text: str) -> str:
+    lowered = (text or "").strip().lower()
+    for label in LABELS:
+        if lowered == label.lower():
+            return label
 
-    def __init__(self, test_dataset, logger: logging.Logger):
-        self.test_dataset = test_dataset
-        self.logger = logger
-        self.trainer: Trainer | None = None
-        self.in_test_eval = False
-        self.epoch_test_metrics: List[Dict[str, Any]] = []
+    for label in LABELS:
+        if label.lower() in lowered:
+            return label
+    return "Unknown"
 
-    def set_trainer(self, trainer: Trainer) -> None:
-        self.trainer = trainer
 
-    def on_evaluate(self, args, state, control, metrics=None, **kwargs):
-        if self.trainer is None or self.in_test_eval:
-            return control
-
-        # Trigger only after validation evaluation.
-        if not metrics or "eval_loss" not in metrics:
-            return control
-
-        epoch_value = state.epoch if state.epoch is not None else float(len(self.epoch_test_metrics) + 1)
-        epoch_index = int(round(epoch_value))
-        metric_prefix = f"test_epoch_{epoch_index}"
-
-        self.in_test_eval = True
-        test_metrics = self.trainer.evaluate(
-            eval_dataset=self.test_dataset,
-            metric_key_prefix=metric_prefix,
+def generate_batch_labels(
+    model,
+    tokenizer: AutoTokenizer,
+    prompts: Sequence[str],
+    max_new_tokens: int,
+) -> List[str]:
+    texts = [
+        tokenizer.apply_chat_template(
+            [{"role": "user", "content": prompt}],
+            tokenize=False,
+            add_generation_prompt=True,
+            enable_thinking=False,
         )
-        self.in_test_eval = False
+        for prompt in prompts
+    ]
 
-        metric_record: Dict[str, Any] = {"epoch": float(epoch_value)}
-        metric_record.update(test_metrics)
-        self.epoch_test_metrics.append(metric_record)
-        self.logger.info("Epoch %.2f test metrics: %s", epoch_value, test_metrics)
-        return control
+    inputs = tokenizer(texts, return_tensors="pt", padding=True).to(model.device)
+    prompt_lengths = inputs.attention_mask.sum(dim=1).tolist()
+
+    with torch.no_grad():
+        outputs = model.generate(
+            **inputs,
+            max_new_tokens=max_new_tokens,
+            do_sample=False,
+            eos_token_id=tokenizer.eos_token_id,
+            pad_token_id=tokenizer.eos_token_id,
+        )
+
+    predictions: List[str] = []
+    for i, prompt_len in enumerate(prompt_lengths):
+        out_ids = outputs[i][prompt_len:]
+        decoded = tokenizer.decode(out_ids, skip_special_tokens=True).strip()
+        predictions.append(normalize_label(decoded))
+    return predictions
+
+
+def compute_classification_metrics(gold: Sequence[str], pred: Sequence[str]) -> Dict[str, Any]:
+    confusion = {g: {p: 0 for p in LABELS} for g in LABELS}
+    for g, p in zip(gold, pred):
+        gg = g if g in confusion else "Unknown"
+        pp = p if p in confusion[gg] else "Unknown"
+        confusion[gg][pp] += 1
+
+    total = len(gold)
+    accuracy = sum(confusion[l][l] for l in LABELS) / total if total else 0.0
+
+    per_class: Dict[str, Dict[str, float]] = {}
+    macro_f1 = 0.0
+    weighted_f1 = 0.0
+    supports = 0
+
+    for label in LABELS:
+        tp = confusion[label][label]
+        fp = sum(confusion[g][label] for g in LABELS if g != label)
+        fn = sum(confusion[label][p] for p in LABELS if p != label)
+        support = sum(confusion[label].values())
+
+        precision = tp / (tp + fp) if (tp + fp) else 0.0
+        recall = tp / (tp + fn) if (tp + fn) else 0.0
+        f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
+
+        per_class[label] = {
+            "precision": precision,
+            "recall": recall,
+            "f1": f1,
+            "support": support,
+        }
+        macro_f1 += f1
+        weighted_f1 += f1 * support
+        supports += support
+
+    macro_f1 = macro_f1 / len(LABELS) if LABELS else 0.0
+    weighted_f1 = weighted_f1 / supports if supports else 0.0
+
+    return {
+        "sample_count": total,
+        "accuracy": accuracy,
+        "macro_f1": macro_f1,
+        "weighted_f1": weighted_f1,
+        "per_class": per_class,
+    }
 
 
 def parse_args() -> argparse.Namespace:
@@ -295,6 +353,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--bf16", action="store_true", default=DEFAULT_BF16)
     parser.add_argument("--fp16", action="store_true", default=DEFAULT_FP16)
     parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
+    parser.add_argument("--test-gen-batch-size", type=int, default=DEFAULT_TEST_GEN_BATCH_SIZE)
+    parser.add_argument("--test-gen-max-new-tokens", type=int, default=DEFAULT_TEST_GEN_MAX_NEW_TOKENS)
     return parser.parse_args()
 
 
@@ -441,17 +501,13 @@ def main() -> None:
         gradient_checkpointing=args.gradient_checkpointing,
     )
 
-    test_callback = EpochTestEvalCallback(test_dataset=test_tok, logger=logger)
-
     trainer = SafeCausalLMTrainer(
         model=model,
         args=training_args,
         train_dataset=train_tok,
         eval_dataset=eval_tok,
         tokenizer=tokenizer,
-        callbacks=[test_callback],
     )
-    test_callback.set_trainer(trainer)
 
     logger.info("Start training...")
     train_result = trainer.train()
@@ -459,8 +515,31 @@ def main() -> None:
     logger.info("Evaluating best checkpoint on validation split...")
     final_val_metrics = trainer.evaluate(eval_dataset=eval_tok, metric_key_prefix="val")
 
-    logger.info("Evaluating best checkpoint on test split...")
-    test_metrics = trainer.evaluate(eval_dataset=test_tok, metric_key_prefix="test")
+    logger.info("Evaluating best checkpoint on test split (loss)...")
+    test_loss_metrics = trainer.evaluate(eval_dataset=test_tok, metric_key_prefix="test")
+
+    logger.info("Evaluating best checkpoint on test split (classification metrics)...")
+    test_prompts = test_ds["prompt"]
+    test_gold = test_ds["target"]
+    test_pred: List[str] = []
+    for start in range(0, len(test_prompts), args.test_gen_batch_size):
+        batch_prompts = test_prompts[start : start + args.test_gen_batch_size]
+        test_pred.extend(
+            generate_batch_labels(
+                model=trainer.model,
+                tokenizer=tokenizer,
+                prompts=batch_prompts,
+                max_new_tokens=args.test_gen_max_new_tokens,
+            )
+        )
+    test_cls_metrics = compute_classification_metrics(test_gold, test_pred)
+
+    logger.info(
+        "Test classification: accuracy=%.4f macro_f1=%.4f weighted_f1=%.4f",
+        test_cls_metrics["accuracy"],
+        test_cls_metrics["macro_f1"],
+        test_cls_metrics["weighted_f1"],
+    )
 
     logger.info(
         "Best checkpoint: %s | Best eval_loss: %s",
@@ -483,8 +562,8 @@ def main() -> None:
         "test_size": len(test_ds),
         "train_metrics": train_result.metrics,
         "val_metrics": final_val_metrics,
-        "test_metrics": test_metrics,
-        "epoch_test_metrics": test_callback.epoch_test_metrics,
+        "test_loss_metrics": test_loss_metrics,
+        "test_classification_metrics": test_cls_metrics,
         "best_model_checkpoint": trainer.state.best_model_checkpoint,
         "best_eval_loss": trainer.state.best_metric,
         "args": {
